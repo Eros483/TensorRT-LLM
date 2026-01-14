@@ -90,7 +90,15 @@ class TritonPythonModel:
         # Parse model configs
         model_config = json.loads(args['model_config'])
 
-        self.max_batch_size = model_config['max_batch_size']
+        if 'max_batch_size' in model_config:
+            self.max_batch_size = model_config['max_batch_size']
+        elif 'maxBatchSize' in model_config:
+            self.max_batch_size = model_config['maxBatchSize']
+        else:
+            # Fallback to reading from parameters or default
+            self.max_batch_size = int(model_config.get('parameters', {}).get('max_batch_size', {}).get('string_value', '4'))
+            print(f"\n\n\n\n\n\n BATCH SIZE IN FIXES SET AS {self.max_batch_size}: verify might be 4 or hardcoded \n\n\n\n")
+        print(f"FIRST FIX FOR MULTIMODAL LLAVA - MAX BATCH SIZE HAS BEEN SET AS {self.max_batch_size}")
 
         # First vision engine
         multimodal_model_path = model_config['parameters'].get(
@@ -112,8 +120,10 @@ class TritonPythonModel:
             self.image_session = Session.from_serialized_engine(engine_buffer)
 
             self.vision_dtype_str = visual_config['builder_config']['precision']
-            self.vision_max_batch_size = visual_config['builder_config'][
-                'max_batch_size']
+
+            self.vision_max_batch_size = visual_config.get('builder_config', {}).get('max_batch_size', self.max_batch_size)
+            print(f"SECOND FIX FOR MULTIMODAL LLAVA - VISION MAX BATCH SIZE HAS BEEN SET AS {self.vision_max_batch_size}")
+
             features_output_name = "OUT_PROMPT_EMBEDDING_TABLE"
             if self.model_type == "mllama":
                 features_output_name = "ENCODER_INPUT_FEATURES"
@@ -713,8 +723,17 @@ class TritonPythonModel:
                 ok = self.image_session.run(vit_input_batch, vit_output_batch,
                                             self.vision_stream.cuda_stream)
                 assert ok, "Runtime execution failed for vision encoder session"
-            embeddings.append(vit_output_batch['encoder_output'].to(
-                self.vision_output_dtype))
+
+            if 'encoder_output' in vit_output_batch:
+                embeddings.append(vit_output_batch['encoder_output'].to(self.vision_output_dtype))
+            elif 'output' in vit_output_batch:
+                embeddings.append(vit_output_batch['output'].to(self.vision_output_dtype))
+            else:
+                # FINAL FALLBACK
+                output_key = list(vit_output_batch.keys())[0]
+                print(f"DEBUG: Using output key: {output_key}")
+                embeddings.append(vit_output_batch[output_key].to(self.vision_output_dtype))
+            print(f"3rd FIX FOR MULTIMODAL LLAVA - EMBEDDINGS APPENDED WITH SHAPE {embeddings[-1].shape}")
 
         with torch.cuda.stream(self.vision_stream):
             embeddings = torch.cat(embeddings, dim=0)
